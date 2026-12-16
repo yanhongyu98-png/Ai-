@@ -15,21 +15,20 @@ class Handler(BaseHTTPRequestHandler):
         if self.path not in ('/','/AI_Roundtable_v02.html'):return self.send_json(404,{'error':'Not found'})
         b=Path(__file__).with_name('AI_Roundtable_v02.html').read_bytes();self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
     def do_POST(self):
-        if self.path not in ('/api/speak','/api/browser-round'):return self.send_json(404,{'error':'Not found'})
+        if self.path not in ('/api/speak','/api/gemini-cli'):return self.send_json(404,{'error':'Not found'})
         if self.headers.get('Origin') not in ('http://127.0.0.1:8765','http://localhost:8765'):return self.send_json(403,{'error':'Invalid origin'})
         try:
             n=int(self.headers.get('Content-Length',0));assert 0<n<2000000
             data=json.loads(self.rfile.read(n))
-            if self.path=='/api/browser-round':
-                prompts=data.get('prompts')
-                if not isinstance(prompts,dict) or not prompts or any(k not in ('ChatGPT','Claude','Gemini') or not isinstance(v,str) or not v.strip() for k,v in prompts.items()):
-                    return self.send_json(400,{'error':'Invalid prompts'})
+            if self.path=='/api/gemini-cli':
+                prompt=data.get('prompt')
+                if not isinstance(prompt,str) or not prompt.strip():
+                    return self.send_json(400,{'error':'Invalid prompt'})
                 if not BRIDGE_LOCK.acquire(blocking=False):
-                    return self.send_json(409,{'error':'Browser round already running'})
+                    return self.send_json(409,{'error':'Gemini CLI already running'})
                 try:
-                    from browser_bridge import run_round
-                    results=asyncio.run(run_round(prompts))
-                    return self.send_json(200,results)
+                    from gemini_adapter import speak
+                    return self.send_json(200,{'text':speak(prompt)})
                 finally:
                     BRIDGE_LOCK.release()
             name=data['name'];assert name in MEMBERS;prompt=data['prompt'];assert isinstance(prompt,str)
