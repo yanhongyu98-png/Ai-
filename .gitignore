@@ -1,0 +1,9 @@
+.env
+.env.*
+__pycache__/
+*.pyc
+private/
+会议备份*.json
+会议纪要*.md
+01_持仓与纪律.md
+02_会议纪要.md
