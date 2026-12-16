@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "AI Roundtable Bridge",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "permissions": [
     "activeTab",
     "scripting",
-    "storage"
+    "storage",
+    "clipboardWrite"
   ],
   "action": {
     "default_popup": "popup.html"
