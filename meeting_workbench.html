@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>主持人工作台 · AI 会议室</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#090d19;color:#e6eaf6;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}main{max-width:1020px;margin:auto;padding:24px}h1{margin:.25em 0}a{color:#bcbaff}nav,section{border:1px solid #333d56;background:#151c30;border-radius:14px;padding:16px;margin-top:14px}button,textarea,input,select{font:inherit;color:inherit;background:#202a42;border:1px solid #566280;border-radius:8px;padding:8px}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}.primary{background:#625bd2}label{display:block;margin-top:10px}textarea,input{width:100%;margin:4px 0 10px}textarea{resize:vertical}nav button{margin:3px}nav button[aria-current=step]{background:#625bd2}dl{display:grid;grid-template-columns:auto 1fr;gap:5px 12px}dd{margin:0}pre{white-space:pre-wrap;overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}small,#status{color:#b8c4e2}#status{min-height:1.5em}@media(max-width:720px){.grid{grid-template-columns:1fr}main{padding:12px}}
+</style>
+<main><a href="AI_Roundtable_v02.html">← 原会议室</a><h1>主持人工作台</h1><small>本地保存，不自动发给 AI，不调用 API。仅在你主动复制和发送时，把本轮材料交给对应成员。</small>
+<nav id="steps" aria-label="会议阶段"></nav>
+<div class="grid"><section><h2 id="phase"></h2><div id="fields"></div><button id="advance" type="button" class="primary">确认并进入下一阶段</button> <button id="skip" type="button" hidden>跳过第三轮</button></section>
+<section><h2>发给谁</h2><label for="member">成员</label><select id="member"></select><p id="scope"></p><label for="out">核对实际会发送的文字</label><textarea id="out" readonly rows="14"></textarea><button id="copy" type="button" class="primary">复制本阶段提示词</button></section></div>
+<section><button id="export" type="button">导出会议 Markdown</button> <button id="fresh" type="button">新建空白会议</button><p id="status" role="status"></p><small>建议每场会结束后导出。浏览器清除站点数据可能删除本地草稿；正式记录和个人资料请勿放进 Git。</small></section></main>
+<script>
+'use strict';
+const KEY='roundtable-host-workflow-v1';
+const phases=['立题','议题卡','锁定资料包','首轮独立判断','第二轮交叉质疑','第三轮收敛','最终评审','归档复盘'];
+const roles={Claude:'议题设计员 / 最终评审',Gemini:'资料整理员 / 风险与成本评估员',Muse:'中立分析员',Dots:'反方分析员'};
+const participants=['Gemini','Muse','Dots'];
+const formats={3:'结论；三条理由及资料位置；置信度及原因；最可能错在哪里；资料缺口。',4:'最薄弱的一条他人理由；值得采纳的观点；是否改判及具体证据；最大分歧。',5:'共识；剩余分歧（事实不清或价值取舍）；最终立场与置信度；下一项核实。'};
+const empty=()=>({phase:0,topic:'',card:'',packet:'',locked:null,replies:{3:{},4:{},5:{}},review:'',summaries:{},decision:'',skipped:false});
+function recipients(p){return p===1||p===6?['Claude']:p===2?['Gemini']:p>=3&&p<=5?participants:[]}
+function prompt(s,p,m){
+ if(!recipients(p).includes(m))return '';
+ const header='当前阶段：'+phases[p]+'。你的角色：'+roles[m]+'。先简短复述角色与阶段。区分事实和推测；没有证据标为未确认。引用资料位置，外部信息单独注明来源；不因多数意见改判。\n';
+ if(p===1)return header+'\n议题：'+s.topic+'\n请给议题卡：决策问题、子问题及讨论深度、带来源日期的资料清单、预测期限与情景、判断标准和限制。';
+ if(p===2)return header+'\n议题卡：\n'+s.card+'\n只整理召集人另行指定的文件，需要来源、位置、日期，单列矛盾与缺口，不作决定。';
+ if(!s.locked)return '';
+ if(p===6){
+  if(![3,4,5].every(i=>(i===5&&s.skipped)||s.summaries?.[i]?.trim()))return '';
+  const rounds=[3,4,5].map(i=>phases[i]+'：\n'+(i===5&&s.skipped?'已跳过':(s.summaries?.[i]||''))).join('\n\n');
+  return header+'\n议题卡：\n'+s.card+'\n\n资料包的矛盾与缺口：\n'+s.locked.gaps+'\n\n主持人确认的各轮记录：\n'+rounds+'\n\n输出最终建议、三条依据、最强反对意见、立场变化轨迹、最该核实的事、推翻条件和议题遗漏。';
+ }
+ let shared='';
+ if(p===4||p===5){const before=s.replies[p-1];shared='\n\n上一轮已收录发言：\n'+Object.entries(before).filter(([n])=>p!==4||n!==m).map(([n,t])=>n+'：'+t).join('\n\n')}
+ const specialty=m==='Dots'?'寻找隐藏假设、反例、数据风险和替代解释，给出最需要验证的三个问题；证据推翻质疑时明确撤回。':m==='Gemini'?'从新的讨论会话独立评估风险、成本与可执行性。':'中立评估证据强弱，交叉质疑时优先挑可证伪的理由。';
+ return header+'\n议题卡：\n'+s.card+'\n\n锁定资料包 '+s.locked.version+'：\n'+s.locked.text+shared+'\n\n'+(p===3?'独立判断，不参考其他成员意见。':'若改判，列出令你改判的具体新证据。')+specialty+'\n输出：'+formats[p];
+}
+function ready(s,p){if(p===0)return !!s.topic.trim();if(p===1)return !!s.card.trim();if(p===2)return !!s.packet.trim();if(p>=3&&p<=5)return participants.every(n=>!!s.replies[p][n]?.trim());if(p===6)return !!prompt(s,6,'Claude')&&!!s.review.trim();return false}
+function advance(s,skip=false){const p=s.phase;if(skip){if(p!==5)return false;s.skipped=true;s.phase=6;return true}if(!ready(s,p))return false;if(p===2)s.locked={version:'v1',text:s.packet,gaps:s.gaps||'未单列'};s.phase++;return true}
+function markdown(s){return '# '+s.topic+'\n\n## 议题卡\n'+s.card+'\n\n## 资料包 '+(s.locked?.version||'未锁定')+'\n'+(s.locked?.text||s.packet)+'\n\n## 矛盾与缺口\n'+(s.locked?.gaps||s.gaps||'')+'\n\n'+[3,4,5].map(p=>'## '+phases[p]+'\n'+(p===5&&s.skipped?'已跳过':Object.entries(s.replies[p]).map(([n,t])=>'### '+n+'\n'+t).join('\n\n'))).join('\n\n')+'\n\n## 最终评审\n'+s.review+'\n\n## 主持人决定与复盘\n'+s.decision+'\n'}
+const $=id=>document.getElementById(id); let state=empty(), view=0;
+try{const old=JSON.parse(localStorage.getItem(KEY));if(old&&Number.isInteger(old.phase)&&old.phase>=0&&old.phase<phases.length&&old.replies)state=old}catch{}
+view=state.phase;
+function status(x){$('status').textContent=x}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state));status('已在此浏览器保存')}catch{status('无法自动保存，请先导出 Markdown。')}}
+function field(label,value,write,rows=6){const l=document.createElement('label'), t=document.createElement('textarea');l.append(document.createTextNode(label),t);t.rows=rows;t.value=value||'';t.readOnly=view!==state.phase;t.oninput=()=>{write(t.value);save();refresh()};$('fields').append(l)}
+function refresh(){const who=$('member').value;$('out').value=prompt(state,view,who);$('copy').disabled=!$('out').value;$('advance').disabled=view!==state.phase||!ready(state,view)}
+function render(){
+ $('steps').replaceChildren(); phases.forEach((n,i)=>{const b=document.createElement('button');b.type='button';b.textContent=(i+1)+' '+n;b.disabled=i>state.phase;if(i===view)b.setAttribute('aria-current','step');b.onclick=()=>{view=i;render()};$('steps').append(b)});
+ $('phase').textContent=phases[view];$('fields').replaceChildren();
+ if(view===0)field('会议主题 / 要做的决定',state.topic,v=>state.topic=v);
+ if(view===1)field('粘贴并核对 Claude 的议题卡',state.card,v=>state.card=v);
+ if(view===2){field('粘贴 Gemini 资料包，抽查后再锁定',state.packet,v=>state.packet=v,10);field('矛盾与缺口',state.gaps,v=>state.gaps=v,4)}
+ if(view>=3&&view<=5){if(view===5&&state.skipped)$('fields').textContent='主持人已跳过第三轮。';else participants.forEach(n=>field('审核后收录 '+n+' 的真实发言',state.replies[view][n],v=>state.replies[view][n]=v,5))}
+ if(view===6){state.summaries??={};[3,4,5].filter(i=>i!==5||!state.skipped).forEach(i=>field(phases[i]+'精简记录（填完才生成评审提示词）',state.summaries[i],v=>state.summaries[i]=v,3));field('粘贴并核对 Claude 的最终评审',state.review,v=>state.review=v,9)}
+ if(view===7)field('仅由主持人填写：决定、下次验证和复盘',state.decision,v=>state.decision=v,9);
+ $('member').replaceChildren();recipients(view).forEach(n=>{const o=document.createElement('option');o.value=n;o.textContent=n+' · '+roles[n];$('member').append(o)});
+ $('scope').textContent=({1:'只包含会议议题。',2:'只包含议题卡。请在 Gemini 手动选择本次需要的文件。',3:'首轮只包含议题卡、锁定资料和当前成员角色，不带任何成员发言。',4:'仅带另外两位成员已收录的首轮发言。',5:'带上已收录的第二轮发言。',6:'包含议题卡、矛盾与缺口及主持人填写的精简记录；不包含原始资料全文。'})[view]||'这个阶段由主持人操作，不需要发给 AI。';
+ $('advance').hidden=view===7;$('advance').textContent=view===2?'抽查完成，锁定资料包':view>=3&&view<=5?'确认本轮收录并结束':'确认并进入下一阶段';
+ $('skip').hidden=view!==5||state.phase!==5;refresh()
+}
+$('member').onchange=refresh;
+$('advance').onclick=()=>{if(view===state.phase&&advance(state)){view=state.phase;save();render()}};
+$('skip').onclick=()=>{if(view===5&&state.phase===5&&confirm('跳过第三轮，直接送最终评审？')){advance(state,true);view=state.phase;save();render()}};
+$('copy').onclick=async()=>{const f=$('out');try{await navigator.clipboard.writeText(f.value);status('已复制，尚未发送。')}catch{f.select();status(document.execCommand('copy')?'已复制，尚未发送。':'请按 Ctrl+C 复制已选中的文字。')}};
+$('export').onclick=()=>{const a=document.createElement('a');const u=URL.createObjectURL(new Blob([markdown(state)],{type:'text/markdown;charset=utf-8'}));a.href=u;a.download='AI-会议纪要.md';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};
+$('fresh').onclick=()=>{if(confirm('清空当前本地会议？需要留档请先导出。')){state=empty();view=0;save();render()}};
+render();
+</script></html>
